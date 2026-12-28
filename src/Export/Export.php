@@ -50,6 +50,12 @@ abstract class Export {
 
 	public function proceed(): void {
 		ini_set( 'memory_limit', '1000M' );
+
+		if ( ! $this->acquire_lock() ) {
+			echo 'Export part is already being processed';
+			exit;
+		}
+
 		$products_array = get_option( '_nt_export_' . $this->name );
 
 		if ( ! is_array( $products_array ) || empty( $products_array ) ) {
@@ -126,6 +132,29 @@ abstract class Export {
 		}
 
 		update_option( '_nt_export_' . $this->name, $products_array );
+	}
+
+	/**
+	 * Makes sure only one request at a time processes this export.
+	 *
+	 * The MySQL lock is released when the database connection closes, so a crashed
+	 * or killed request cannot leave it behind.
+	 */
+	protected function acquire_lock(): bool {
+		global $wpdb;
+
+		$lock = 'nt_export_' . md5( DB_NAME . $wpdb->prefix . $this->name );
+
+		if ( '1' !== (string) $wpdb->get_var( $wpdb->prepare( 'SELECT GET_LOCK(%s, 0)', $lock ) ) ) {
+			return false;
+		}
+
+		// Another request may have moved the queue on after this one loaded its options.
+		foreach ( [ 'alloptions', 'notoptions', '_nt_export_' . $this->name, '_nt_export_part_' . $this->name ] as $key ) {
+			wp_cache_delete( $key, 'options' );
+		}
+
+		return true;
 	}
 
 	/**
