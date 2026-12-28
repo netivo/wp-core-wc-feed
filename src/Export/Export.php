@@ -3,6 +3,7 @@
 namespace Netivo\Module\WooCommerce\Feed\Export;
 
 use WC_Product;
+use WP_Term;
 use XMLWriter;
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -24,8 +25,15 @@ abstract class Export {
 		$current_export = get_option( '_nt_export_' . $this->name );
 
 		if ( ! empty( $current_export ) ) {
-			echo 'Export already started <br />';
-			exit;
+			$started_at = (int) get_option( '_nt_export_started_' . $this->name, 0 );
+
+			// A queue without a start time, or older than 12 hours, was left by an export that never finished.
+			if ( time() - $started_at < 12 * HOUR_IN_SECONDS ) {
+				echo 'Export already started <br />';
+				exit;
+			}
+
+			$this->log( 'Discarding an unfinished export queue and starting again.' );
 		}
 
 		$parts_directory = WP_CONTENT_DIR . '/uploads/integration/' . $this->name . '/';
@@ -37,6 +45,7 @@ abstract class Export {
 		$current_export = $wpdb->get_results( $sql, ARRAY_N );
 		update_option( '_nt_export_' . $this->name, $current_export );
 		update_option( '_nt_export_part_' . $this->name, 0 );
+		update_option( '_nt_export_started_' . $this->name, time() );
 	}
 
 	public function proceed(): void {
@@ -72,6 +81,8 @@ abstract class Export {
 			$excluded_product_ids = [ $excluded_product_ids ];
 		}
 
+		$missing_product_ids = [];
+
 		foreach ( $products as $index => $product_id ) {
 			if ( in_array( $product_id[0], $excluded_product_ids ) ) {
 				unset( $products_array[ $index ] );
@@ -79,6 +90,13 @@ abstract class Export {
 			}
 
 			$product = wc_get_product( $product_id[0] );
+
+			// The product can be deleted after the queue was built.
+			if ( ! $product ) {
+				$missing_product_ids[] = $product_id[0];
+				unset( $products_array[ $index ] );
+				continue;
+			}
 
 			if ( $product->get_type() === 'variable' || $product->get_type() === 'request' ) {
 				unset( $products_array[ $index ] );
@@ -90,8 +108,13 @@ abstract class Export {
 			unset( $products_array[ $index ] );
 		}
 
+		if ( ! empty( $missing_product_ids ) ) {
+			$this->log( 'Skipped products that could not be loaded: ' . implode( ', ', $missing_product_ids ) );
+		}
+
+		// A part can be empty (0 bytes written) when all of its products were skipped.
 		$file_put_success = file_put_contents( $parts_directory . $part_filename, $xml->flush( true ) );
-		if ( $file_put_success ) {
+		if ( false !== $file_put_success ) {
 			update_option( '_nt_export_part_' . $this->name, $part + 1 );
 		}
 
@@ -103,6 +126,10 @@ abstract class Export {
 		}
 
 		update_option( '_nt_export_' . $this->name, $products_array );
+	}
+
+	protected function log( string $message ): void {
+		wc_get_logger()->warning( $message, [ 'source' => 'nt-feed-' . $this->name ] );
 	}
 
 	protected abstract function parse_product_xml( WC_Product $product, string|int $product_id, XMLWriter $xml ): void;
@@ -128,7 +155,9 @@ abstract class Export {
 
 		foreach ( $ids as $id ) {
 			$term    = get_term_by( 'term_taxonomy_id', $id, 'product_brand' );
-			$terms[] = $term->name;
+			if ( $term ) {
+				$terms[] = $term->name;
+			}
 		}
 
 
@@ -166,13 +195,8 @@ abstract class Export {
 			}
 		}
 
-		$category = $product->get_category_ids();
-
-		if ( ! empty( $category ) ) {
-			$category = get_term( $category[0] );
-		} else {
-			$category = '';
-		}
+		$category_ids = $product->get_category_ids();
+		$category     = ! empty( $category_ids ) ? get_term( reset( $category_ids ) ) : null;
 
 		$brand_ids = $product->get_brand_ids();
 		$brands    = $this->get_brand_array_by_id( $brand_ids );
@@ -184,16 +208,14 @@ abstract class Export {
 			$parent_id = $product->get_parent_id();
 			$parent    = wc_get_product( $parent_id );
 
-			$parent_status = $parent->get_status();
-
-			if ( $parent_status !== 'publish' ) {
+			if ( ! $parent || $parent->get_status() !== 'publish' ) {
 				return [];
 			}
 
 			$product_link = get_permalink( $parent_id );
 
-			$category = $parent->get_category_ids();
-			$category = get_term( $category[0] );
+			$category_ids = $parent->get_category_ids();
+			$category     = ! empty( $category_ids ) ? get_term( reset( $category_ids ) ) : null;
 
 			$brand_ids = $parent->get_brand_ids();
 			$brands    = $this->get_brand_array_by_id( $brand_ids );
@@ -222,7 +244,7 @@ abstract class Export {
 			'name'             => $product_name,
 			'description'      => $description,
 			'rich_description' => $rich_description,
-			'category'         => $category->name,
+			'category'         => $category instanceof WP_Term ? $category->name : '',
 			'brands'           => $brands,
 			'link'             => $product_link,
 			'price'            => $product_price,
