@@ -1,5 +1,13 @@
 # Changelog
 
+## Version 1.1.2
+
+- Stop overlapping runs from processing the same export part.
+- Skip and log products that no longer exist instead of stopping the export.
+- Handle variations without a parent and missing categories or brands.
+- Restart an export left unfinished for more than 12 hours.
+- Add the `netivo/woocommerce/feed/extra_fields` filter for additional feed item elements.
+
 ## Version 1.1.1
 
 - Add default setting for enabled export types.

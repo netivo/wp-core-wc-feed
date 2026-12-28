@@ -120,6 +120,8 @@ class Google extends Export {
 			}
 			$xml->endElement();
 
+			$this->write_extra_fields( $product, $product_id, $xml );
+
 			if ( ! empty( $product_data['costs'] ) ) {
 				$min     = min( $product_data['costs'] );
 				$service = array_keys( $product_data['costs'], $min );
