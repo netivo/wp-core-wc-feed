@@ -128,6 +128,24 @@ abstract class Export {
 		update_option( '_nt_export_' . $this->name, $products_array );
 	}
 
+	/**
+	 * Writes additional elements of a feed item, e.g. custom_label_0, added by the site.
+	 */
+	protected function write_extra_fields( WC_Product $product, string|int $product_id, XMLWriter $xml ): void {
+		/**
+		 * Filters additional elements of a feed item, as element name (without the "g:" prefix) => value.
+		 */
+		$fields = apply_filters( 'netivo/woocommerce/feed/extra_fields', [], $product, $product_id, $this->name );
+
+		foreach ( (array) $fields as $name => $value ) {
+			if ( '' === (string) $value ) {
+				continue;
+			}
+
+			$xml->writeElementNs( 'g', $name, null, (string) $value );
+		}
+	}
+
 	protected function log( string $message ): void {
 		wc_get_logger()->warning( $message, [ 'source' => 'nt-feed-' . $this->name ] );
 	}
